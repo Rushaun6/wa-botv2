@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__BOT_NAME__ panel</title>
+<style>
+  :root { --bg:#0f1419; --card:#18202a; --text:#e8edf2; --muted:#8b98a5; --accent:#25d366; --bad:#ff6b6b; --line:#26323f; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; padding:20px 16px 40px; }
+  main { max-width:520px; margin:0 auto; }
+  h1 { font-size:22px; margin:0 0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:6px 0; }
+  .muted { color:var(--muted); font-size:14px; }
+  .badge { padding:3px 10px; border-radius:999px; font-size:13px; font-weight:600; background:#2b3744; }
+  .badge.open { background:#143d27; color:var(--accent); }
+  .badge.bad { background:#47201f; color:var(--bad); }
+  input, textarea { width:100%; background:#0f1419; color:var(--text); border:1px solid var(--line); border-radius:10px; padding:12px; font:inherit; }
+  textarea { min-height:90px; font-size:13px; word-break:break-all; }
+  button { background:var(--accent); color:#04210f; border:0; border-radius:10px; padding:12px 16px; font:inherit; font-weight:700; width:100%; margin-top:10px; cursor:pointer; }
+  button.ghost { background:#2b3744; color:var(--text); }
+  button:disabled { opacity:.5; }
+  .code { font-size:34px; letter-spacing:4px; text-align:center; font-weight:800; padding:14px 0; color:var(--accent); font-family:ui-monospace, Menlo, monospace; }
+  .msg { margin-top:10px; font-size:14px; }
+  .msg.err { color:var(--bad); }
+  h2 { font-size:16px; margin:0 0 8px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>__BOT_NAME__</h1>
+
+  <div class="card hidden" id="login">
+    <h2>Panel password</h2>
+    <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+    <button id="pwBtn">Unlock</button>
+    <div class="msg err" id="pwMsg"></div>
+  </div>
+
+  <div id="app" class="hidden">
+    <div class="card">
+      <div class="row"><span>Connection</span><span class="badge" id="state">...</span></div>
+      <div class="row"><span>Number</span><span id="number" class="muted">-</span></div>
+      <div class="row"><span>Bot</span><span id="enabled" class="muted">-</span></div>
+      <button class="ghost" id="reconnect">Reconnect</button>
+    </div>
+
+    <div class="card" id="pairCard">
+      <h2>Link with a pair code</h2>
+      <div class="muted">Enter the number the bot will run on, with country code and digits only.</div>
+      <input id="phone" type="tel" inputmode="numeric" placeholder="18763991485" style="margin-top:10px">
+      <button id="pairBtn">Get pair code</button>
+      <div id="codeBox" class="hidden">
+        <div class="code" id="code"></div>
+        <div class="muted">On that phone: WhatsApp, Linked devices, Link a device, Link with phone number instead, then type the code.</div>
+      </div>
+      <div class="msg" id="pairMsg"></div>
+    </div>
+
+    <div class="card" id="importCard">
+      <h2>Use a session ID</h2>
+      <div class="muted">Paste the session ID to restore a saved session. It replaces whatever session is stored now.</div>
+      <textarea id="session" placeholder="WABOT1:..." style="margin-top:10px"></textarea>
+      <button class="ghost" id="importBtn">Import session</button>
+      <div class="msg" id="importMsg"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+var pw = sessionStorage.getItem('pw') || '';
+var el = function (id) { return document.getElementById(id); };
+
+function api(path, body) {
+  return fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-panel-password': pw },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  }).then(function (r) {
+    return r.json().then(function (j) {
+      if (r.status === 401) { showLogin(); throw new Error('Password required'); }
+      if (!r.ok) throw new Error(j.error || 'Request failed');
+      return j;
+    });
+  });
+}
+
+function showLogin() { el('login').classList.remove('hidden'); el('app').classList.add('hidden'); }
+function showApp() { el('login').classList.add('hidden'); el('app').classList.remove('hidden'); }
+
+var labels = {
+  starting: 'Starting', needs_pairing: 'Needs pairing', connecting: 'Connecting', open: 'Connected',
+  reconnecting: 'Reconnecting', replaced: 'Session in use elsewhere', logged_out: 'Logged out'
+};
+
+function refresh() {
+  api('/api/status').then(function (s) {
+    showApp();
+    var st = el('state');
+    st.textContent = labels[s.state] || s.state;
+    st.className = 'badge ' + (s.state === 'open' ? 'open' : (s.state === 'replaced' || s.state === 'logged_out' ? 'bad' : ''));
+    el('number').textContent = s.number || '-';
+    el('enabled').textContent = s.enabled ? 'ON' : 'OFF (send "bot on" from the owner number)';
+    var linked = s.state === 'open';
+    el('pairCard').classList.toggle('hidden', linked);
+    el('importCard').classList.toggle('hidden', linked);
+    if (s.pairing && !linked) { el('code').textContent = s.pairing.code.replace(/(.{4})(?=.)/, '$1-'); el('codeBox').classList.remove('hidden'); }
+  }).catch(function () {});
+}
+
+el('pwBtn').onclick = function () {
+  pw = el('pw').value; sessionStorage.setItem('pw', pw); el('pwMsg').textContent = '';
+  api('/api/status').then(function () { refresh(); }).catch(function (e) { el('pwMsg').textContent = e.message; });
+};
+
+el('pairBtn').onclick = function () {
+  var b = el('pairBtn'); b.disabled = true; el('pairMsg').textContent = 'Asking WhatsApp for a code...'; el('pairMsg').className = 'msg';
+  api('/api/pair', { phone: el('phone').value }).then(function (j) {
+    el('code').textContent = j.code; el('codeBox').classList.remove('hidden'); el('pairMsg').textContent = '';
+  }).catch(function (e) { el('pairMsg').textContent = e.message; el('pairMsg').className = 'msg err'; })
+    .then(function () { b.disabled = false; });
+};
+
+el('importBtn').onclick = function () {
+  var b = el('importBtn'); b.disabled = true; el('importMsg').textContent = 'Importing...'; el('importMsg').className = 'msg';
+  api('/api/import', { session: el('session').value }).then(function (j) {
+    el('importMsg').textContent = 'Imported ' + j.files + ' files. Connecting...'; el('session').value = '';
+  }).catch(function (e) { el('importMsg').textContent = e.message; el('importMsg').className = 'msg err'; })
+    .then(function () { b.disabled = false; });
+};
+
+el('reconnect').onclick = function () { api('/api/reconnect', {}).then(refresh).catch(function () {}); };
+
+refresh();
+setInterval(refresh, 4000);
+</script>
+</body>
+</html>
